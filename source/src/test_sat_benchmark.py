@@ -26,6 +26,7 @@ def test_incremental_replay():
     queries = [row for row in rows if row["type"] == "query"]
 
     assert [row["actual"] for row in queries] == ["sat", "unsat", "sat"]
+    assert [row["assumptions"] for row in queries] == [[-1], [-1], [1]]
     assert all(row["correct"] for row in queries)
     assert all(row["elapsed_ms"] >= 0 for row in queries)
 
@@ -46,6 +47,7 @@ def test_capture_and_replay():
         rows = [json.loads(line) for line in result.stdout.splitlines()]
         queries = [row for row in rows if row["type"] == "query"]
         assert [row["actual"] for row in queries] == ["sat", "unsat", "sat"]
+        assert [row["assumptions"] for row in queries] == [[-1], [-1], [1]]
         assert all(row["correct"] for row in queries)
 
 
@@ -78,12 +80,38 @@ def test_timeout_is_not_reported_as_sat_or_unsat():
         )
 
     run = report["runs"][0]
+    assert run["solver_executable"].endswith("fake-replayer")
     assert run["status"] == "timeout"
     assert [query["actual"] for query in run["queries"]] == ["timeout", "not_run"]
+
+
+def test_incompatible_replayer_is_reported_as_error():
+    with tempfile.TemporaryDirectory() as temp_dir:
+        temp = Path(temp_dir)
+        sld = temp / "fake-sld"
+        sld.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, pathlib\n"
+            "pathlib.Path(os.environ['SAT_TRACE_DIR'], 'fixture.sattrace').write_text("
+            "'SATTRACE 1 lingeling fixture\\nV 0\\nF 1\\nC 1 1\\nQ 1 1 sat 0 0\\n')\n",
+            encoding="utf-8",
+        )
+        replayer = temp / "incompatible-replayer"
+        replayer.write_text("#!/usr/bin/env python3\nprint('not a replay result')\n", encoding="utf-8")
+        sld.chmod(0o755)
+        replayer.chmod(0o755)
+        report = sat_benchmark.run_benchmark(
+            sld, temp / "encrypted.bench", temp / "original.bench",
+            [("incompatible", replayer)], 1, temp / "results.json",
+        )
+
+    assert report["runs"][0]["status"] == "error"
+    assert "no complete JSON summary" in report["runs"][0]["error"]
 
 
 if __name__ == "__main__":
     test_incremental_replay()
     test_capture_and_replay()
     test_timeout_is_not_reported_as_sat_or_unsat()
+    test_incompatible_replayer_is_reported_as_error()
     print("PASS incremental SAT trace replay")

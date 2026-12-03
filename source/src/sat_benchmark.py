@@ -138,6 +138,7 @@ def run_benchmark(sld, encrypted, original, solvers, timeout, output):
                 run_header = next((row for row in rows if row.get("type") == "run"), {})
                 report["runs"].append({
                     "solver": solver_name,
+                    "solver_executable": str(executable),
                     "backend": run_header.get("backend", solver_name),
                     "source_backend": source_backend,
                     "trace": trace.name,

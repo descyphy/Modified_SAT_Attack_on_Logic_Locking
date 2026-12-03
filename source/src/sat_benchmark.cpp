@@ -114,6 +114,13 @@ int main(int argc, char* argv[])
                 mismatch = mismatch || !correct;
                 std::cout << std::fixed << std::setprecision(3)
                           << "{\"type\":\"query\",\"index\":" << queryIndex
+                          << ",\"assumptions\":[";
+                for (unsigned i = 0; i != assumptions.size(); ++i) {
+                    if (i) std::cout << ",";
+                    const int literal = (int)var(assumptions[i]) + 1;
+                    std::cout << (sign(assumptions[i]) ? -literal : literal);
+                }
+                std::cout << "]"
                           << ",\"expected\":\"" << expected
                           << "\",\"actual\":\"" << actual
                           << "\",\"correct\":" << (correct ? "true" : "false")
