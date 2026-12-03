@@ -49,12 +49,22 @@ CMSATSO=$(CMSATROOT)/build/cmsat/.libs/libcryptominisat.so $(CMSATROOT)/build/cm
 LGLROOT=../lingeling/
 LGLLIB=$(LGLROOT)/liblgl.a
 LGLLIBRARIES=-L$(LGLROOT)
-LGLINCLUDE=-I${LGLROOT}
+LGLINCLUDE=-iquote${LGLROOT}
 LGLLIBFLAGS=-llgl
 
 INCLUDE=${MINISATINCLUDE} ${CPLEXINCLUDE} ${CUDDINCLUDE} ${CMSATINCLUDE} ${LGLINCLUDE}
 LIBS=-lfl -lz -lgomp ${LGLLIBFLAGS} -ldl ${STATIC_LIBS}
 DEFINES=-D __STDC_LIMIT_MACROS -D __STDC_FORMAT_MACROS -D IL_STD ${CPLEXDEFINES} # -D HAVE_CONFIG_H
+
+SAT_BACKEND?=lingeling
+ifeq ($(SAT_BACKEND),cryptominisat)
+	DEFINES+=-DCMSAT
+	SAT_BENCH_LIBS=${CMSATLIB} -lz -lgomp -lpthread -ldl
+else ifeq ($(SAT_BACKEND),lingeling)
+	SAT_BENCH_LIBS=${LGLLIB} -ldl
+else
+	$(error SAT_BACKEND must be lingeling or cryptominisat)
+endif
 
 # CPLEX defines.
 ifeq ($(CPLEX), 1)
@@ -75,13 +85,13 @@ LDFLAGS:=${DBGFLAGS} ${OPTFLAGS} ${PGFLAGS} $(CUDDLIBRARIES)  ${CPLEXLIBRARIES} 
 SUFFIXES += .d
 
 #Find all the C++ files in the current directory.
-SOURCES:=$(shell find . -name "*.cpp" | grep -v mcqd.cpp)
+SOURCES:=$(shell find . -name "*.cpp" | grep -v -e mcqd.cpp -e sat_benchmark.cpp -e sat_benchmark_capture_test.cpp)
 #These are the dependency files, which make will clean up after it creates them
 DEPFILES:=$(patsubst %.cpp,%.d,$(SOURCES))
 #Objects
 OBJECTS:=$(patsubst %.cpp,%.o,$(SOURCES))
 
-all:sld sle lcmp lcheck lle simplify
+all:sld sle lcmp lcheck lle simplify sat-benchmark
 
 lle: sld
 	rm -f lle
@@ -102,6 +112,12 @@ lcheck: sld
 simplify: sld
 	rm -f simplify
 	ln -s sld simplify
+
+sat-benchmark: sat_benchmark.o SATInterface.o
+	$(LD) $(LDFLAGS) -o $@ sat_benchmark.o SATInterface.o $(SAT_BENCH_LIBS)
+
+sat-benchmark-capture-test: sat_benchmark_capture_test.o SATInterface.o
+	$(LD) $(LDFLAGS) -o $@ sat_benchmark_capture_test.o SATInterface.o $(SAT_BENCH_LIBS)
 
 sld: lex.yy.o bench.tab.o ${MINISATLIB} ${CMSATLIB} ${LGLLIB} ${CUDDLIBS} $(OBJECTS) 
 	$(LD) $(LDFLAGS) -o sld $(OBJECTS) ${CMSATLIB} lex.yy.o bench.tab.o ${MINISATLIB} ${CPLEXLIBFLAGS} ${CUDDLIBFLAGS} ${LIBS}  
@@ -126,12 +142,14 @@ bench.tab.cc: bench.y ast.h
 include $(subst .cpp,.d,$(SOURCES))
 
 clean:
-	rm -f sld sle lcmp *.o *.cc *.hh *.output *.d
+	rm -f sld sle lcmp sat-benchmark sat-benchmark-capture-test *.o *.cc *.hh *.output *.d
 
-test: sld lcmp
+test: sld lcmp sat-benchmark sat-benchmark-capture-test
 	python3 test.py short
+	python3 test_sat_benchmark.py
 
-testall: sld lcmp
+testall: sld lcmp sat-benchmark sat-benchmark-capture-test
 	python3 test.py all
+	python3 test_sat_benchmark.py
 
 .PHONY: clean test testall

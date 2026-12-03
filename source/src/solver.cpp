@@ -250,7 +250,7 @@ bool solver_t::_get_distinguishing_input()
     // TODO [pramod]: who is even setting these options anymore?
     if (cnf_dump_prefix.size()) {
         std::string filename = cnf_dump_prefix + "_" + 
-                               boost::lexical_cast<std::string>(iter) + ".cnf";
+                               boost::lexical_cast<std::string>(static_cast<int>(iter)) + ".cnf";
         Scand.writeCNF_WithAnnotation(filename, "ind", candidate_keyinputs.data(), candidate_keyinputs.size(), 8);
     }
     if(false == result) {

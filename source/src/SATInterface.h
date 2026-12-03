@@ -2,11 +2,51 @@
 #define _SATINTERFACE_H_DEFINED_
 
 #include <stdint.h>
-#include <lglib.h>
+#include <stdio.h>
+#include <chrono>
+#include <cstdlib>
+#include <vector>
+#include "lglib.h"
 #include <cmsat/Solver.h>
 
 namespace sat_n
 {
+    class TraceWriter {
+        FILE* stream;
+
+    public:
+        TraceWriter();
+        ~TraceWriter();
+        bool enabled() const { return stream != NULL; }
+        void variable(int var);
+        void freeze(int lit);
+
+        template <class Lits>
+        void clause(const Lits& lits) {
+            if (!stream) return;
+            fprintf(stream, "C %u", (unsigned)lits.size());
+            for (unsigned i = 0; i != lits.size(); ++i) {
+                const int lit = (int)lits[i].var() + 1;
+                fprintf(stream, " %d", lits[i].sign() ? -lit : lit);
+            }
+            fputc('\n', stream);
+        }
+
+        template <class Lits>
+        void solve(const Lits& assumptions, const char* result,
+                   long long elapsedNs, int64_t decisions) {
+            if (!stream) return;
+            fprintf(stream, "Q %u", (unsigned)assumptions.size());
+            for (unsigned i = 0; i != assumptions.size(); ++i) {
+                const int lit = (int)assumptions[i].var() + 1;
+                fprintf(stream, " %d", assumptions[i].sign() ? -lit : lit);
+            }
+            fprintf(stream, " %s %lld %lld\n", result, elapsedNs,
+                    (long long)decisions);
+            fflush(stream);
+        }
+    };
+
 //#define CMSAT
 #ifdef CMSAT
     typedef CMSat::Var Var;
@@ -41,41 +81,71 @@ namespace sat_n
 
     class Solver {
         CMSat::Solver S;
+        TraceWriter trace;
+
+        static const char* resultName(lbool result) {
+            if (result == l_True) return "sat";
+            if (result == l_False) return "unsat";
+            return "unknown";
+        }
+
+        lbool solveWithAssumptions(const vec_lit_t& assumptions) {
+            if (!trace.enabled()) return S.solve(assumptions);
+            const std::chrono::steady_clock::time_point start =
+                std::chrono::steady_clock::now();
+            lbool result = S.solve(assumptions);
+            const long long elapsed = std::chrono::duration_cast<
+                std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
+            trace.solve(assumptions, resultName(result), elapsed, S.getNumDecisions());
+            return result;
+        }
+
+        static bool definiteResult(lbool result) {
+            if (!result.isDef()) {
+                assert(false);
+                return false;
+            }
+            return result.getBool();
+        }
 
     public:
         Solver() {}
         ~Solver() {}
 
-        Var newVar() { return S.newVar(); }
+        Var newVar() { Var v = S.newVar(); trace.variable(v); return v; }
         int nVars() const { return S.nVars(); }
         int nClauses() const { return S.nClauses(); }
 
         // freeze a single literal.
-        void freeze(Lit l) { }
+        void freeze(Lit l) { trace.freeze(sign(l) ? -((int)var(l) + 1) : (int)var(l) + 1); }
         // freeze a vector of literals.
-        void freeze(const std::vector<Lit>& ys) { }
+        void freeze(const std::vector<Lit>& ys) {
+            for (unsigned i = 0; i != ys.size(); ++i) freeze(ys[i]);
+        }
         
         bool addClause(const vec_lit_t& ps) {
             vec_lit_t ps_copy(ps);
-            return S.addClause(ps_copy);
+            bool result = S.addClause(ps_copy);
+            trace.clause(ps);
+            return result;
         }
         bool addClause(Lit x) { 
             vec_lit_t vs;
             vs.push(x);
-            return S.addClause(vs); 
+            return addClause(vs);
         }
         bool addClause(Lit x, Lit y) { 
             vec_lit_t vs;
             vs.push(x);
             vs.push(y);
-            return S.addClause(vs);
+            return addClause(vs);
         }
         bool addClause(Lit x, Lit y, Lit z) {
             vec_lit_t vs;
             vs.push(x);
             vs.push(y);
             vs.push(z);
-            return S.addClause(vs);
+            return addClause(vs);
         }
 
         lbool modelValue(Lit x) const {
@@ -84,34 +154,18 @@ namespace sat_n
         lbool modelValue(Var x) const {
             return S.modelValue(mkLit(x));
         }
-        bool solve() { 
-            lbool result = S.solve(); 
-            if(result.isDef()) {
-                return result.getBool();
-            } else {
-                assert(false);
-                return false;
-            }
+        lbool solveResult() {
+            if (!trace.enabled()) return S.solve();
+            vec_lit_t assump;
+            return solveWithAssumptions(assump);
         }
-        bool solve(const vec_lit_t& assump) { 
-            lbool result = S.solve(assump); 
-            if(result.isDef()) {
-                return result.getBool();
-            } else {
-                assert(false);
-                return false;
-            }
-        }
+        lbool solveResult(const vec_lit_t& assump) { return solveWithAssumptions(assump); }
+        bool solve() { return definiteResult(solveResult()); }
+        bool solve(const vec_lit_t& assump) { return definiteResult(solveResult(assump)); }
         bool solve(Lit x) { 
             vec_lit_t assump;
             assump.push(x);
-            lbool result = S.solve(assump); 
-            if(result.isDef()) {
-                return result.getBool();
-            } else {
-                assert(false);
-                return false;
-            }
+            return solve(assump);
         }
         void writeCNF(const std::string& filename) {
             S.dumpOrigClauses(filename);
@@ -176,6 +230,7 @@ namespace sat_n
     class Solver {
         LGL* solver;
         uint32_t numVars;
+        TraceWriter trace;
 
         static int translate(Lit l) {
             int v = (var(l) + 1);
@@ -185,17 +240,44 @@ namespace sat_n
             assert(v >= 0);
             return v+1;
         }
-        bool _solve() { 
+        lbool _solve(const vec_lit_t& assumptions) {
             lglsetopt(solver, "dlim", -1);
+            for(unsigned i=0; i != assumptions.size(); i++) {
+                lglassume(solver, translate(assumptions[i]));
+            }
             int result = lglsat(solver);
             if(result == LGL_SATISFIABLE) {
-                return true;
+                return l_True;
             } else if(result == LGL_UNSATISFIABLE) {
-                return false;
+                return l_False;
             } else {
+                return l_Undef;
+            }
+        }
+
+        static const char* resultName(lbool result) {
+            if (result == l_True) return "sat";
+            if (result == l_False) return "unsat";
+            return "unknown";
+        }
+
+        lbool solveWithAssumptions(const vec_lit_t& assumptions) {
+            if (!trace.enabled()) return _solve(assumptions);
+            const std::chrono::steady_clock::time_point start =
+                std::chrono::steady_clock::now();
+            lbool result = _solve(assumptions);
+            const long long elapsed = std::chrono::duration_cast<
+                std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
+            trace.solve(assumptions, resultName(result), elapsed, lglgetdecs(solver));
+            return result;
+        }
+
+        static bool definiteResult(lbool result) {
+            if (result == l_Undef) {
                 assert(false);
                 return false;
             }
+            return result == l_True;
         }
 
     public:
@@ -214,6 +296,7 @@ namespace sat_n
             // No need to create vars in lgl, just do our own bookkeeping.
             Var v = numVars;
             numVars += 1;
+            trace.variable(v);
             return v;
         }
         // Number of variables created so far.
@@ -224,12 +307,14 @@ namespace sat_n
         // freeze a single literal.
         void freeze(Lit l) {
             lglfreeze(solver, translate(l));
+            trace.freeze(translate(l));
         }
 
         // freeze a vector of literals.
         void freeze(const std::vector<Lit>& ys) {
             for(unsigned i=0; i != ys.size(); i++) {
                 lglfreeze(solver, translate(ys[i]));
+                trace.freeze(translate(ys[i]));
             }
         }
 
@@ -239,31 +324,21 @@ namespace sat_n
                 lgladd(solver, translate(ps[i]));
             }
             lgladd(solver, 0);
+            trace.clause(ps);
             return true;
         }
 
         // Add a single literal as a clause.
-        bool addClause(Lit x) { 
-            lgladd(solver, translate(x));
-            lgladd(solver, 0);
-            return true;
-        }
+        bool addClause(Lit x) { vec_lit_t ps; ps.push(x); return addClause(ps); }
 
         // Add a clause with two literals.
         bool addClause(Lit x, Lit y) { 
-            lgladd(solver, translate(x));
-            lgladd(solver, translate(y));
-            lgladd(solver, 0);
-            return true;
+            vec_lit_t ps; ps.push(x); ps.push(y); return addClause(ps);
         }
 
         // Add a clause with three literals.
         bool addClause(Lit x, Lit y, Lit z) {
-            lgladd(solver, translate(x));
-            lgladd(solver, translate(y));
-            lgladd(solver, translate(z));
-            lgladd(solver, 0);
-            return true;
+            vec_lit_t ps; ps.push(x); ps.push(y); ps.push(z); return addClause(ps);
         }
 
         // Return the value of a literal.
@@ -283,19 +358,12 @@ namespace sat_n
         }
 
         // Solve without any assumptions.
-        bool solve() { 
-            return _solve();
-        }
-
-        bool solve(const vec_lit_t& assump) { 
-            for(unsigned i=0; i != assump.size(); i++) {
-                lglassume(solver, translate(assump[i]));
-            }
-            return _solve();
-        }
+        lbool solveResult() { vec_lit_t assump; return solveWithAssumptions(assump); }
+        lbool solveResult(const vec_lit_t& assump) { return solveWithAssumptions(assump); }
+        bool solve() { return definiteResult(solveResult()); }
+        bool solve(const vec_lit_t& assump) { return definiteResult(solveResult(assump)); }
         bool solve(Lit x) { 
-            lglassume(solver, translate(x));
-            return _solve();
+            vec_lit_t assump; assump.push(x); return definiteResult(solveWithAssumptions(assump));
         }
 
         void writeCNF(const std::string& filename, const vec_lit_t& assumps);

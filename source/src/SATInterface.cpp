@@ -1,6 +1,50 @@
 #include "SATInterface.h"
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <unistd.h>
 
 namespace sat_n {
+    TraceWriter::TraceWriter()
+        : stream(NULL)
+    {
+        const char* directory = std::getenv("SAT_TRACE_DIR");
+        if (directory == NULL || directory[0] == '\0') return;
+
+        static unsigned int nextId = 0;
+        const unsigned int id = __sync_add_and_fetch(&nextId, 1);
+        std::ostringstream filename;
+        filename << directory;
+        const std::string dir(directory);
+        if (dir[dir.size() - 1] != '/') filename << '/';
+        filename << "sat-trace-" << (long)getpid() << "-" << id << ".sattrace";
+        stream = fopen(filename.str().c_str(), "wt");
+        if (stream == NULL) {
+            throw std::runtime_error("cannot create SAT trace file: " + filename.str());
+        }
+#ifdef CMSAT
+        fprintf(stream, "SATTRACE 1 cryptominisat sat-%ld-%u\n", (long)getpid(), id);
+#else
+        fprintf(stream, "SATTRACE 1 lingeling sat-%ld-%u\n", (long)getpid(), id);
+#endif
+        fflush(stream);
+    }
+
+    TraceWriter::~TraceWriter()
+    {
+        if (stream != NULL) fclose(stream);
+    }
+
+    void TraceWriter::variable(int var)
+    {
+        if (stream != NULL) fprintf(stream, "V %d\n", var);
+    }
+
+    void TraceWriter::freeze(int lit)
+    {
+        if (stream != NULL) fprintf(stream, "F %d\n", lit);
+    }
+
 #ifndef CMSAT
     const lbool l_True(lbool::p_True);
     const lbool l_False(lbool::p_False);

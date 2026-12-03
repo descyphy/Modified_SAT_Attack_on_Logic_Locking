@@ -94,3 +94,7 @@ In order to run the partial-break algorithm use the -sT flag. To run the fault-a
 
 
     $ ./sld -stT ../benchmarks/rnd/c880_enc50.bench ../benchmarks/original/c880.bench
+
+# Benchmarking SAT Solvers
+
+To capture and replay incremental SAT workloads without changing the attack's solver selection, see [`source/src/SAT_BENCHMARK.md`](source/src/SAT_BENCHMARK.md).

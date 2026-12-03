@@ -1,0 +1,6 @@
+*.sh text eol=lf
+source/cmsat-2.9.9/configure text eol=lf
+source/cmsat-2.9.9/config.guess text eol=lf
+source/cmsat-2.9.9/config.sub text eol=lf
+source/cmsat-2.9.9/install-sh text eol=lf
+source/cmsat-2.9.9/missing text eol=lf

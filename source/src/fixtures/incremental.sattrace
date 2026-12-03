@@ -1,0 +1,10 @@
+SATTRACE 1 lingeling fixture
+V 0
+V 1
+F 1
+F 2
+C 2 1 2
+Q 1 -1 sat 0 0
+C 1 -2
+Q 1 -1 unsat 0 0
+Q 1 1 sat 0 0
